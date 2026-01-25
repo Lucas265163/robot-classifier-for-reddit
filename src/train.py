@@ -5,11 +5,13 @@ from torch.utils.data import Dataset, DataLoader
 from transformers import DistilBertTokenizer
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import accuracy_score, precision_recall_fscore_support, confusion_matrix
+import joblib
 from model import HybridBotDetector
 import glob
 import os
 
-# --- 1. Custom Dataset Class ---
+# Custom Dataset Class
 class RedditDataset(Dataset):
     def __init__(self, dataframe, tokenizer, meta_scaler=None, max_len=128):
         self.data = dataframe
@@ -20,7 +22,8 @@ class RedditDataset(Dataset):
         self.meta_cols = [
             'account_age_days', 'link_karma', 'comment_karma', 
             'is_gold', 'is_mod', 'verified', 
-            'avg_comment_len', 'posting_variance', 'avg_score', 'unique_subreddits'
+            'avg_gap_seconds', 'std_gap_seconds', 'repetition_ratio', 
+            'karma_ratio', 'comment_count'
         ]
         
         # Normalize metadata (Neural networks like numbers between -1 and 1)
@@ -56,7 +59,7 @@ class RedditDataset(Dataset):
             'labels': torch.tensor(label, dtype=torch.float)
         }
 
-# --- 2. Main Training Loop ---
+# Main Training Loop
 def train():
     # Setup Device (Use GPU if available, else CPU)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -77,9 +80,14 @@ def train():
     meta_cols = [
         'account_age_days', 'link_karma', 'comment_karma', 
         'is_gold', 'is_mod', 'verified', 
-        'avg_comment_len', 'posting_variance', 'avg_score', 'unique_subreddits'
+        'avg_gap_seconds', 'std_gap_seconds', 'repetition_ratio', 
+        'karma_ratio', 'comment_count'
     ]
     scaler.fit(train_df[meta_cols].fillna(0))
+
+    # Save scaler for prediction consistency
+    joblib.dump(scaler, "meta_scaler.pkl")
+    print("Saved metadata scaler to meta_scaler.pkl")
 
     # Prepare Tokenizer
     tokenizer = DistilBertTokenizer.from_pretrained('distilbert-base-uncased')
@@ -97,7 +105,7 @@ def train():
 
     # Optimizer & Loss
     optimizer = torch.optim.AdamW(model.parameters(), lr=2e-5)
-    criterion = torch.nn.BCELoss() # Binary Cross Entropy for 0 or 1
+    criterion = torch.nn.BCELoss()
 
     # Training Loop
     EPOCHS = 3
@@ -124,9 +132,39 @@ def train():
 
         print(f"Avg Loss: {total_loss / len(train_loader)}")
 
+    # Evaluation
+    model.eval()
+    all_preds = []
+    all_labels = []
+
+    with torch.no_grad():
+        for batch in val_loader:
+            input_ids = batch['input_ids'].to(device)
+            attention_mask = batch['attention_mask'].to(device)
+            meta_features = batch['meta_features'].to(device)
+            labels = batch['labels'].to(device)
+
+            outputs = model(input_ids, attention_mask, meta_features).squeeze()
+            preds = (outputs > 0.5).float()
+
+            all_preds.extend(preds.cpu().numpy())
+            all_labels.extend(labels.cpu().numpy())
+
+    acc = accuracy_score(all_labels, all_preds)
+    precision, recall, f1, _ = precision_recall_fscore_support(all_labels, all_preds, average='binary')
+    cm = confusion_matrix(all_labels, all_preds)
+
+    print("\n--- Evaluation Metrics ---")
+    print(f"Accuracy:  {acc:.4f}")
+    print(f"Precision: {precision:.4f}")
+    print(f"Recall:    {recall:.4f}")
+    print(f"F1 Score:  {f1:.4f}")
+    print("Confusion Matrix:")
+    print(cm)
+
     # Save the trained model
-    torch.save(model.state_dict(), "bot_detector_model.pth")
-    print("Model saved successfully!")
+    torch.save(model.state_dict(), "../models/bot_detector_model.pth")
+    print("Model saved successfully")
 
 if __name__ == "__main__":
     train()

@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import List, Dict, Union
 from dotenv import load_dotenv
 
-# Setup professional logging
+# Setup logging
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - %(message)s',
@@ -38,7 +38,6 @@ class RedditDataPipeline:
         """
         try:
             user = self.reddit.redditor(username)
-            # Force fetch data
             _ = user.id 
             
             created_utc = user.created_utc
@@ -93,11 +92,11 @@ class RedditDataPipeline:
 
         df = pd.DataFrame(comments_data)
         
-        # Feature 1: Average Comment Length (Bots often have fixed templates)
+        # Average Comment Length (Bots often have fixed templates)
         df['length'] = df['text'].apply(len)
         avg_len = df['length'].mean()
 
-        # Feature 2: Posting Variance (Bots are clockwork, Humans are erratic)
+        # Posting Variance (Bots are clockwork, Humans are erratic)
         # Calculate time difference between consecutive posts
         df = df.sort_values('created_utc')
         df['time_diff'] = df['created_utc'].diff()
@@ -105,7 +104,7 @@ class RedditDataPipeline:
         if pd.isna(posting_variance):
             posting_variance = 0
 
-        # Feature 3: Subreddit Diversity
+        # Subreddit Diversity
         unique_subs = df['subreddit'].nunique()
 
         return {
@@ -120,19 +119,19 @@ class RedditDataPipeline:
         Master function to build a single training example (Text + Metadata).
         Label: 1 for Bot, 0 for Human.
         """
-        # 1. Get Static Metadata
+        # Get Static Metadata
         meta = self.get_user_metadata(username)
         if meta["fetch_status"] == "failed":
             return None
 
-        # 2. Get Dynamic Comments
+        # Get Dynamic Comments
         comments = self.get_user_comments(username, limit=50)
         
-        # 3. Engineer Features from Comments
+        # Engineer Features from Comments
         behavioral = self.engineer_behavioral_features(comments)
         
-        # 4. Concatenate all text for the BERT model
-        combined_text = " [SEP] ".join([c['text'] for c in comments[:10]]) # Only take last 10 for speed
+        # Concatenate all text for the BERT model
+        combined_text = " [SEP] ".join([c['text'] for c in comments[:50]]) # Only take last 50 for speed
 
         # Merge everything
         return {
@@ -164,7 +163,7 @@ class RedditDataPipeline:
 
         # Save to CSV
         df = pd.DataFrame(results)
-        output_file = f"training_data_{int(time.time())}.csv"
+        output_file = f"data/training_data_{int(time.time())}.csv"
         df.to_csv(output_file, index=False)
         logging.info(f"Dataset saved to {output_file} with {len(df)} records.")
         return df
@@ -179,14 +178,12 @@ if __name__ == "__main__":
 
     pipeline = RedditDataPipeline(CLIENT_ID, CLIENT_SECRET, USER_AGENT)
 
-    # --- DEFINE YOUR TARGETS ---
-    # In a real scenario, you load these from a file.
     # Format: (Username, 1=Bot/0=Human)
     targets = [
         ("AutoModerator", 1),
         ("RemindMeBot", 1),
         ("Wikipedia", 1),
-        ("spez", 0),  # Reddit CEO
+        ("spez", 0), 
         ("BarackObama", 0)
     ]
 
