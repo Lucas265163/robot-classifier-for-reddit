@@ -10,5 +10,4 @@ __pycache__/
 venv/
 env/
 .env.*
-notebooks/
-model/
+models/
